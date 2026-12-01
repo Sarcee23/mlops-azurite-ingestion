@@ -1,0 +1,226 @@
+DEMAND FORECASTING CSV UPLOAD AND INGESTION
+==========================================
+
+This folder contains a local development flow for uploading CSV files to
+Azure Blob Storage (or the local Azurite emulator), downloading CSV blobs to
+a local folder, then transforming the data into Bronze, Silver, and Gold
+containers in Cosmos DB.
+
+
+1. COMPONENTS
+-------------
+
+main.py
+    Runs the FastAPI application and defines POST /upload. The request accepts
+    a file as multipart form data. It requires a .csv filename, gives the
+    uploaded blob a unique name, and uploads the file contents to Blob Storage.
+
+blob_storage.py
+    Provides the Blob Storage container client used by both the API and the
+    ingestion script. It reads AZURE_STORAGE_CONNECTION_STRING and
+    AZURE_STORAGE_CONTAINER_NAME from the environment. If these are not set,
+    it uses the local Azurite connection string and the container name
+    "demand-forecasting".
+
+ingestion.py
+    A standalone Python program. It lists blobs in the configured container,
+    selects names ending in .csv, and downloads each one to data/ingested/.
+    It does not need the FastAPI server to be running, but it does need the
+    Blob Storage service (Azurite or Azure) to be reachable.
+
+medallion.py
+    A standalone Python program. It reads CSV files from data/ingested/,
+    creates the bronze, silver, and gold Cosmos DB containers if needed, and
+    loads the three medallion layers. It needs Cosmos DB (the local Cosmos
+    emulator by default) to be reachable.
+
+azurite_crud.py
+    The existing example that demonstrates basic Azure Blob operations against
+    Azurite. The new API and ingestion script use the same general SDK and
+    local connection-string pattern. This example script is not required to
+    run the upload flow.
+
+cosmos_crud.py
+    An existing separate Cosmos DB CRUD example. medallion.py uses the same
+    local Cosmos emulator defaults, but creates separate bronze, silver, and
+    gold containers.
+
+demand_forecasting_data.csv
+    The sample input CSV. It is uploaded by sending it to POST /upload.
+
+data/ingested/
+    The local output folder created by ingestion.py. It contains downloaded
+    copies of CSV blobs; it is not the Azure Blob container itself.
+
+
+2. DATA FLOW
+------------
+
+1. Start Azurite's Blob service locally, or configure a real Azure Storage
+   connection string.
+2. Start the FastAPI application.
+3. Send demand_forecasting_data.csv to POST /upload.
+4. The API obtains a container client. The shared helper creates the
+   "demand-forecasting" container if it does not exist; if it already exists,
+   it reuses it.
+5. The API checks that the uploaded filename ends in .csv. It creates a blob
+   name consisting of a random UUID, an underscore, and the original filename,
+   for example:
+
+       bc83927c7d1e46f69f287f41a3aa39d4_demand_forecasting_data.csv
+
+   The file is uploaded with that blob name and a text/csv content type.
+   The API responds with the container name and blob name.
+6. Run ingestion.py. It lists the container's blobs, downloads all blobs with
+   a .csv extension, and saves each using its blob name under data/ingested/.
+   The script writes to a temporary .part file first, then replaces the target
+   file after the download completes.
+7. Run medallion.py. It reads the local CSV files, creates the three Cosmos DB
+   containers if they do not exist, and upserts records into each layer.
+
+
+3. WHY THE UUID IS IN THE NAME
+------------------------------
+
+The UUID is created by the API for each upload, not by the ingestion script.
+It helps ensure that uploading another file with the same original filename
+creates a different blob rather than overwriting the earlier blob.
+
+Running ingestion.py repeatedly without uploading again downloads the same
+blob to the same local filename. The local copy is replaced with the latest
+download of that blob. This makes ingestion repeatable and avoids accumulating
+identical copies.
+
+Uploading the CSV again through POST /upload generates another UUID. That is a
+separate blob, and ingestion.py downloads it as a separate local file.
+
+
+4. INSTALL AND RUN ON WINDOWS
+-----------------------------
+
+Open PowerShell in this project folder.
+
+Install the dependencies:
+
+    python -m pip install -r requirements.txt
+
+Start Azurite's Blob service before starting the API. If using the VS Code
+Azurite extension, use the "Azurite: Start" command. The default configuration
+expects the Blob endpoint at 127.0.0.1:10000.
+
+Start the API:
+
+    python -m uvicorn main:app --reload
+
+Keep that terminal open while using the API. Open this page in a browser:
+
+    http://127.0.0.1:8000/docs
+
+Expand POST /upload, choose a CSV file, and select Execute. The response
+includes the blob_name assigned to the upload.
+
+Then, in another PowerShell window in this project folder, run:
+
+    python ingestion.py
+
+The script prints each blob it downloads. By default, the downloaded files
+are saved to:
+
+    data\ingested\
+
+To choose a different output directory:
+
+    python ingestion.py --output-dir C:\temp\demand-data
+
+The FastAPI server does not need to remain running while ingestion.py runs.
+Azurite (or the configured Azure Blob Storage service) must remain available.
+
+Run the focused medallion tests with:
+
+    python -m unittest -v test_medallion.py
+
+After ingestion, ensure the Cosmos DB emulator is running, then run:
+
+    python medallion.py
+
+The script prints progress while it writes each layer. The first run may take
+several minutes on the local emulator because it stores every raw row.
+The default emulator endpoint is http://localhost:8081. To read CSV files
+from a different folder:
+
+    python medallion.py --input-dir C:\temp\demand-data
+
+Run ingestion.py before medallion.py so the local folder contains the latest
+CSV blobs.
+
+
+5. CONFIGURATION
+----------------
+
+By default, the scripts use the local Azurite development connection string
+and container name "demand-forecasting".
+
+For another Blob Storage account or container, set these environment variables
+before starting the API or running ingestion.py:
+
+    $env:AZURE_STORAGE_CONNECTION_STRING = "<your-storage-connection-string>"
+    $env:AZURE_STORAGE_CONTAINER_NAME = "demand-forecasting"
+
+The API and ingestion script must use the same connection string and container
+name so that ingestion reads the blobs uploaded by the API.
+
+The Cosmos script defaults to the local emulator endpoint, key, and database
+used by cosmos_crud.py. To use a different Cosmos account or database, set:
+
+    $env:COSMOS_ENDPOINT = "<your-cosmos-endpoint>"
+    $env:COSMOS_KEY = "<your-cosmos-key>"
+    $env:COSMOS_DATABASE = "day2_lab"
+
+The script creates a database if needed and creates the bronze, silver, and
+gold containers with /product_id as the partition key. Existing containers
+must use the same partition key.
+
+6. VALIDATION AND ERRORS
+------------------------
+
+The upload endpoint checks the filename extension; it does not parse the CSV
+or verify that its contents are valid CSV data. A file with a non-.csv
+extension is rejected with HTTP 400.
+
+Azure Storage SDK errors during an API upload are logged by the application
+and returned as HTTP 503. Errors in the standalone ingestion script are
+reported by Python and stop the script rather than silently reporting success.
+
+If ingestion finds no CSV blobs, it prints a message and exits without
+downloading anything.
+
+In medallion.py, every raw CSV row is upserted into Bronze. Invalid rows are
+logged and remain in Bronze, but are skipped in Silver and therefore Gold.
+Cosmos DB errors stop the script and are reported by Python.
+
+7. MEDALLION LAYERS
+-------------------
+
+Bronze (container: bronze)
+    Retains raw CSV field values along with the source blob name, file hash,
+    and row number. Every distinct uploaded blob is retained here.
+
+Silver (container: silver)
+    Contains normalized, typed records: dates are ISO date strings, numeric
+    columns are numbers, Public_Holiday is a boolean, and column names are
+    snake_case. Rows with invalid required values are not included.
+
+    Files with byte-identical contents are deduplicated in Silver using a
+    SHA-256 hash plus the row number. Their source blob names are retained in
+    the source_files field. This prevents repeat uploads of the same CSV from
+    inflating Gold metrics while preserving every uploaded copy in Bronze.
+
+Gold (container: gold)
+    Contains one document per product per date, as agreed. Each document
+    aggregates all matching Silver rows and includes total_demand,
+    record_count, averages for sales/effect/price/discount/stock fields,
+    holiday counts, and marketing-campaign and seasonal-trend counts.
+
+All three containers use product_id as their partition key. Document IDs are
+deterministic, and the script uses upserts, so rerunning it for the same
+uploaded blobs updates the same documents rather than adding duplicates.

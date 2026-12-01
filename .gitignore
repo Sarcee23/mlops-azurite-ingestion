@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Environment and credentials
+.env
+.env.*
+*.local
+
+# Azurite local emulator state
+AzuriteConfig
+__azurite_db*.json
+__blobstorage__/
+__queuestorage__/
+__tablestorage__/
+
+# Workspace planning metadata
+.azure/
+
+# Generated runtime data and logs
+data/ingested/
+*.log
+
+# IDE and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

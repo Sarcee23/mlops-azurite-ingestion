@@ -1,0 +1,5 @@
+azure-cosmos
+azure-storage-blob
+fastapi
+python-multipart
+uvicorn[standard]
