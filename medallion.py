@@ -139,6 +139,36 @@ def normalize_record(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def deduplicate_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    unique_records: list[dict[str, Any]] = []
+    identities: set[str] = set()
+    for record in records:
+        identity_values = [
+            str(record[field])
+            for field in (
+                "date",
+                "product_id",
+                "base_sales",
+                "marketing_campaign",
+                "marketing_effect",
+                "seasonal_trend",
+                "seasonal_effect",
+                "price",
+                "discount",
+                "competitor_price",
+                "stock_availability",
+                "public_holiday",
+                "demand",
+            )
+        ]
+        identity = "\u001f".join(identity_values)
+        if identity in identities:
+            continue
+        identities.add(identity)
+        unique_records.append(record)
+    return unique_records
+
+
 def _row_id(identity: str) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
@@ -318,7 +348,9 @@ def run_medallion(input_dir: Path) -> dict[str, int]:
                 )
 
             counts["silver"] += _upsert_documents(
-                containers["silver"], silver_documents, "Silver"
+                containers["silver"],
+                deduplicate_records(silver_documents),
+                "Silver",
             )
 
         print("Building Gold product/day aggregates from Silver...")

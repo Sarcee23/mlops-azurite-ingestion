@@ -7,6 +7,7 @@ from medallion import (
     _build_gold_documents,
     _csv_files_by_content,
     _upsert_documents,
+    deduplicate_records,
     normalize_record,
 )
 
@@ -46,6 +47,18 @@ class FakeContainer:
 
 
 class MedallionTests(unittest.TestCase):
+    def test_duplicate_silver_records_are_removed(self) -> None:
+        normalized = normalize_record(sample_record())
+        duplicate = dict(normalized)
+        records = [
+            {**normalized, "source_hash": "first"},
+            {**duplicate, "source_hash": "second"},
+            normalize_record(sample_record(Demand="999")),
+        ]
+
+        deduplicated = deduplicate_records(records)
+
+        self.assertEqual(len(deduplicated), 2)
     def test_normalize_record_converts_types_and_rejects_bad_rows(self) -> None:
         normalized = normalize_record(sample_record())
         self.assertEqual(normalized["date"], "2023-01-01")
